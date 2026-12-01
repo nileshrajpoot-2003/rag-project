@@ -1,0 +1,13 @@
+streamlit[auth]>=1.42,<2
+python-dotenv
+ddgs>=9,<10
+langchain-core
+langchain-openai
+langsmith>=0.14.9,<1
+langchain-text-splitters
+langgraph
+langgraph-checkpoint-sqlite
+PyMuPDF>=1.24,<2
+rank-bm25
+qdrant-client>=1.9,<2
+tenacity

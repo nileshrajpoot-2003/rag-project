@@ -1,0 +1,9 @@
+.env
+.venv/
+__pycache__/
+chatbot.db
+qdrant_storage/
+data/
+.streamlit/secrets.toml
+evaluation/results/
+*.pyc

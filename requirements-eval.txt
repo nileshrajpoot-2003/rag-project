@@ -1,0 +1,2 @@
+# Optional LLM-as-judge metrics; the application itself does not require Ragas.
+ragas==0.4.4
