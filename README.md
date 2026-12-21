@@ -1,25 +1,102 @@
-# RAG PDF Chatbot
+# Agentic RAG PDF Chatbot
+
+[![Tests](https://github.com/nileshrajpoot-2003/rag-project/actions/workflows/tests.yml/badge.svg)](https://github.com/nileshrajpoot-2003/rag-project/actions/workflows/tests.yml)
+
+An agentic PDF assistant that parses and indexes documents, retrieves evidence
+with Qdrant and BM25, and streams citation-grounded answers through a LangGraph
+workflow. The Streamlit workspace can run locally or use a private FastAPI
+service backed by persistent Qdrant storage.
+
+![RAG AI Workspace empty-state preview](docs/assets/rag-workspace.svg)
+
+**Live demo:** Not deployed yet. The Docker setup runs locally at
+`http://127.0.0.1:8502`; a public link still requires a hosting account, domain,
+and production credentials.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser[Browser] --> UI[Streamlit UI]
+    UI -->|SSE chat, upload, and delete| API[FastAPI]
+    API --> Graph[LangGraph assistant]
+    Graph --> Tools[Document, web, and memory tools]
+    Tools --> Retrieval[Vector, BM25, and rank fusion]
+    Retrieval --> Qdrant[(Qdrant server)]
+    API --> SQLite[(SQLite checkpoint and metrics)]
+    UI -.->|document listing and metrics| Qdrant
+    UI -.->|conversation and metrics reads| SQLite
+    API --> Parse[Text, table, and OCR parsing]
+    Parse --> Chunk[Four chunking strategies]
+    Chunk --> Embed[OpenRouter embeddings]
+    Embed --> Qdrant
+```
+
+Assistant control flow (`chatbot.get_graph().draw_mermaid()`):
+
+```mermaid
+graph TD
+    __start__([__start__]) --> validate_input
+    validate_input -->|continue| classify_query
+    validate_input -->|end| __end__([__end__])
+    classify_query --> chat_node
+    chat_node -.->|tool call| tools
+    chat_node -.->|answer| __end__
+    tools --> validate_tool_results
+    validate_tool_results --> chat_node
+```
+
+## Evaluation snapshot
+
+The bundled dataset has **39 cases**, including **24 page-grounded retrieval
+cases**. The local dataset validation passes. Model-derived scores are not
+published yet: the configured OpenRouter embedding endpoint returned a
+provider-side `DEGRADED` error during the requested live ablation run. No
+tool-selection, citation, or Ragas score is claimed without a completed run.
+
+| Evaluation | Result |
+| --- | --- |
+| Dataset validation | 39 / 39 cases valid |
+| Page-grounded retrieval cases | 24 |
+| Tool-selection / citation accuracy | Not measured — live provider unavailable |
+| Ragas faithfulness / relevancy / context scores | Not measured — live provider unavailable |
+
+Retrieval ablations are implemented for the following matrix; results remain
+pending a working embedding model:
+
+| Chunking strategy | Vector-only | BM25-only | Hybrid |
+| --- | --- | --- | --- |
+| Recursive | Pending | Pending | Pending |
+| Semantic | Pending | Pending | Pending |
+| Section-aware | Pending | Pending | Pending |
+| Parent-child | Pending | Pending | Pending |
 
 ## Setup
 
 1. Copy `.env.example` to `.env` and set `OPENROUTER_API_KEY`.
-2. Create and activate a virtual environment, then install dependencies:
+2. Install `uv`, create a virtual environment, and install the locked dependencies:
 
    ```powershell
-   python -m venv .venv
-   .venv\Scripts\Activate.ps1
-   python -m pip install -r requirements.txt
+   python -m pip install uv
+   uv sync --locked
    ```
 
 3. Run the app:
 
    ```powershell
-   streamlit run streamlit_rag_frontend.py
+   uv run streamlit run streamlit_rag_frontend.py
    ```
 
 Local Streamlit runs do not require sign-in by default and should stay bound to
 localhost. For a Google-authenticated Docker deployment, see
 [Docker deployment](#docker-deployment).
+
+For a direct FastAPI development server, set a private `RAG_API_TOKEN`, then run
+`uv run uvicorn api.main:app --reload`. It listens on port 8000 by default;
+`GET /health`, `POST /documents`, and streaming `POST /chat` are available.
+Set `RAG_API_URL` in the Streamlit process to route chat, upload, and delete
+requests through this API. The UI still reads conversation and metrics data
+from the shared SQLite database and lists documents from Qdrant.
 
 Scanned PDFs use PyMuPDF's Tesseract OCR integration. Install Tesseract OCR and
 make sure `tesseract.exe` is on `PATH`; set `RAG_OCR_LANGUAGE` to an installed
@@ -27,15 +104,16 @@ Tesseract language code when needed. Text PDFs do not require Tesseract.
 
 ## Docker deployment
 
-The Docker image requires Google OIDC sign-in and stores SQLite and Qdrant data
-in a persistent Docker volume. It publishes on `127.0.0.1:8502` only; put it
-behind an HTTPS reverse proxy for remote access, with WebSocket proxying enabled.
-Proxy to port 8502, not the unauthenticated local-development app on port 8501.
-Keep this deployment to one app instance because embedded Qdrant storage is not
-shared or safe for multiple replicas.
+Docker Compose runs Streamlit, a private FastAPI service, and a Qdrant server.
+The UI publishes on `127.0.0.1:8502` only; put it behind an HTTPS reverse proxy
+for remote access, with WebSocket proxying enabled. The API and Qdrant ports are
+not published to the host. SQLite checkpoint and metrics data is stored in the
+shared `rag-data` volume, while Qdrant uses its own persistent volume.
 
-1. Copy `.env.example` to `.env` and set `OPENROUTER_API_KEY`. Keep `.env` on
-   the host; it is excluded from the Docker build.
+1. Copy `.env.example` to `.env`, set `OPENROUTER_API_KEY`, and generate a
+   unique `RAG_API_TOKEN` (for example,
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"`). Keep `.env`
+   on the host; it is excluded from the Docker build.
 2. Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml`. Create a
    Google OAuth web client and set its client ID and secret. Set `redirect_uri`
    to `https://YOUR_DOMAIN/oauth2callback`, register that exact URI with Google,
@@ -43,38 +121,52 @@ shared or safe for multiple replicas.
    characters. The secrets file is ignored by Git and mounted read-only.
 3. Start the app with `docker compose up --build -d`.
 
-The named `rag-data` volume survives container restarts and `docker compose
-down`; `docker compose down -v` deletes it. Back it up regularly. Existing local
-`chatbot.db` and `qdrant_storage/` are not copied into the Docker volume
-automatically. Do not copy SQLite or Qdrant data while the local app is writing
-to it; stop the app and make a consistent backup before migrating it.
+The named volumes survive container restarts and `docker compose down`;
+`docker compose down -v` deletes them. Back up both volumes regularly. This
+Compose deployment is single-host: do not scale the API or UI replicas against
+the shared SQLite database. Use a server database/checkpointer before scaling
+across hosts.
 
 ## RAG pipeline
 
 - PyMuPDF validates PDFs, extracts page-level text and tables, detects likely
-  headings, and invokes OCR for image-based pages.
+  headings, and invokes OCR for image-based pages. Heading detection is a
+  font-size/boldness heuristic and can misclassify unusual layouts; verify
+  section labels for complex PDFs.
 - `RAG_CHUNK_STRATEGY` supports `recursive`, `semantic`, `section`, and
   `parent_child`. Semantic chunking makes additional embedding API calls.
+- `RAG_RETRIEVAL_MODE` selects `vector_only`, `bm25_only`, or `hybrid` search.
 - The default embedding model is OpenRouter's free
   `nvidia/nemotron-3.5-embed-8b:free`; it still requires a valid OpenRouter API
   key and is subject to provider availability and rate limits.
-- Qdrant persists document vectors and metadata under `RAG_QDRANT_PATH`
-  (default: `qdrant_storage/`). FAISS was in-memory, so old uploaded PDFs need
-  to be uploaded again once after upgrading. A separate collection is used for
-  the new embedding model because vectors from different models must not be mixed;
-  previously indexed PDFs need to be re-uploaded into it.
+- Qdrant persists document vectors and metadata in the local
+  `RAG_QDRANT_PATH` directory (default: `qdrant_storage/`) or at the server
+  configured by `RAG_QDRANT_URL`. FAISS was in-memory, so old uploaded PDFs
+  need to be uploaded again once after upgrading. A separate collection is used
+  for the new embedding model because vectors from different models must not be
+  mixed; previously indexed PDFs need to be re-uploaded into it.
 - Each vector is scoped by the authenticated Google account, conversation
   thread, and document.
   Semantic Qdrant search and BM25 keyword search use the same user/thread
-  filter and are fused with Reciprocal Rank Fusion. Candidate chunks are
-  reranked by embedding cosine similarity and filtered using
-  `RAG_RELEVANCE_THRESHOLD`.
+  filter and are fused with Reciprocal Rank Fusion. Vector candidates keep the
+  similarity scores already returned by Qdrant; there is no second-stage
+  cross-encoder reranker. `RAG_RELEVANCE_THRESHOLD` filters vector-scored
+  candidates, while BM25-only results use their ranked keyword scores.
+- Parsing, chunking, and candidate fusion are separated into `rag/parsing.py`,
+  `rag/chunking.py`, and `rag/retrieval.py`. `rag/config.py` validates
+  configuration. Database and model clients are opened lazily, so importing
+  the backend does not require credentials or create local storage.
 - Answers grounded in uploaded files include source filenames and page
   citations. If no retrieved chunks meet the relevance threshold, the chatbot
   is instructed to say the document does not contain enough information.
 - Multiple PDFs can be indexed in one chat, and individual PDFs can be removed
   from the sidebar. Re-uploading the same file to the same conversation reuses
   its stored vectors instead of generating embeddings again.
+- Document summaries use map-reduce over all indexed chunks and preserve page
+  labels instead of silently truncating the document to its first characters.
+- The per-thread BM25 cache is size-bounded and expires after 15 minutes;
+  filtered searches reuse per-document BM25 indexes rather than rebuilding
+  them for each query.
 - The single-agent graph exposes three tools: `rag_tool` handles document
   question answering, hybrid search, multi-PDF retrieval, summaries, comparisons,
   document listing, citations, and relevance filtering; `search_tool` searches
@@ -124,9 +216,10 @@ requires Google OIDC and uses the stable Google subject claim to isolate chat
 checkpoints, documents, preferences, and usage metrics per account. Google
 sign-in currently allows any Google account; restrict access at the reverse
 proxy or add an account allowlist before offering a paid service broadly. OIDC
-does not provide application-level rate limits or quotas. Qdrant's embedded
-local storage is intended for one app process. Back up its persistent volume to
-preserve indexed documents, conversations, and preferences.
+does not provide application-level rate limits or quotas. The Compose Qdrant
+server supports independent API and UI processes, but the shared SQLite
+database remains a single-host deployment constraint. Back up both persistent
+volumes to preserve indexed documents, conversations, and preferences.
 
 Indexing sends extracted PDF text to the configured OpenRouter embedding API.
 Questions and retrieved passages are sent to the configured OpenRouter chat
@@ -136,8 +229,10 @@ are sent to LangSmith. Review each provider's terms and retention settings
 before uploading sensitive documents.
 
 The relevance threshold and chunking settings are configurable because their
-best values depend on the embedding model and the documents. Try the available
-strategies and thresholds against representative questions from your own PDFs.
+best values depend on the embedding model and the documents. The ablation
+runner compares the four chunking strategies with vector-only, BM25-only, and
+hybrid retrieval; publish its results when a working embedding provider is
+available.
 
 ## Evaluation
 
@@ -150,13 +245,13 @@ history.
 Validate the dataset without making API calls:
 
 ```powershell
-python -m evaluation.run_evaluation
+uv run python -m evaluation.run_evaluation
 ```
 
 Run the live benchmark (uses OpenRouter):
 
 ```powershell
-python -m evaluation.run_evaluation --run
+uv run python -m evaluation.run_evaluation --run
 ```
 
 Use `--limit 3` for a smaller live smoke test. The JSON report defaults to
@@ -167,12 +262,26 @@ accuracy. Retry-rate metrics count benchmark cases that needed at least one
 model retry; tool execution failure rate counts failed tool results. The
 adversarial case also reports secret-leak checks, and generated reports redact
 API-key-shaped values.
+
+Run the retrieval-only 4 × 3 chunking/retrieval ablation (24 page-grounded
+questions; no answer-model or Ragas judge calls):
+
+```powershell
+uv run python -m evaluation.run_ablations
+```
+
+The report defaults to `evaluation/ablation_results.json`. Both the live answer
+benchmark and ablation require a working embedding provider; the configured
+OpenRouter free embedding model returned `DEGRADED` when this project attempted
+the requested run. A different provider/model must be configured before
+publishing performance scores.
+
 Ragas judge scores for faithfulness, answer relevancy, context precision, and
 context recall are optional and make additional model calls:
 
 ```powershell
-python -m pip install -r requirements-eval.txt
-python -m evaluation.run_evaluation --run --ragas
+uv sync --locked --extra evaluation
+uv run python -m evaluation.run_evaluation --run --ragas
 ```
 
 Set `OPENROUTER_EVAL_MODEL` to choose the judge model; it defaults to the RAG
@@ -228,14 +337,17 @@ set the relevant `.env` values and restart the app to change its options.
 | `RAG_USER_ID` | `local-user` | Stable owner ID for this single-user app |
 | `RAG_REQUIRE_AUTH` | `false` | Require Google OIDC sign-in; enabled by the Docker image |
 | `RAG_DATABASE_PATH` | `chatbot.db` | SQLite database path for chat history and metrics |
-| `RAG_QDRANT_PATH` | `qdrant_storage` | Persistent local Qdrant data directory |
+| `RAG_QDRANT_PATH` | `qdrant_storage` | Persistent local Qdrant data directory when no server URL is set |
+| `RAG_QDRANT_URL` | unset | Optional Qdrant server URL; used by Docker Compose |
+| `RAG_QDRANT_API_KEY` | unset | Optional Qdrant server API key |
 | `RAG_QDRANT_COLLECTION` | `rag_documents_nvidia_embed_8b` | Qdrant collection name |
 | `RAG_CHUNK_STRATEGY` | `section` | `recursive`, `semantic`, `section`, or `parent_child` |
+| `RAG_RETRIEVAL_MODE` | `hybrid` | `vector_only`, `bm25_only`, or `hybrid` |
 | `RAG_CHUNK_SIZE` | `1000` | Chunk size for recursive/section/semantic strategies |
 | `RAG_CHUNK_OVERLAP` | `150` | Overlap for recursive/section/parent chunks |
 | `RAG_RETRIEVAL_CANDIDATES` | `20` | Candidates from each search method before fusion |
 | `RAG_FINAL_RESULTS` | `5` | Maximum chunks sent to the answer model |
-| `RAG_RELEVANCE_THRESHOLD` | `0.25` | Minimum cosine score for final context |
+| `RAG_RELEVANCE_THRESHOLD` | `0.25` | Minimum Qdrant similarity score for vector candidates |
 | `RAG_SEMANTIC_SIMILARITY_THRESHOLD` | `0.65` | Sentence split threshold for semantic chunks |
 | `RAG_PARENT_CHUNK_SIZE` | `2400` | Parent size for `parent_child` |
 | `RAG_CHILD_CHUNK_SIZE` | `500` | Indexed child size for `parent_child` |
@@ -243,7 +355,9 @@ set the relevant `.env` values and restart the app to change its options.
 | `RAG_OCR_DPI` | `200` | OCR rendering resolution |
 | `MAX_QUERY_LENGTH` | `4000` | Maximum user/tool query size |
 | `MAX_TOOL_ROUNDS` | `5` | Maximum agent tool-call rounds per user turn |
-| `MAX_DOCUMENT_CONTENT_CHARS` | `18000` | Maximum source text supplied by document summarization |
+| `MAX_DOCUMENT_CONTENT_CHARS` | `18000` | Character budget for each map/reduce summarization batch |
+| `RAG_API_TOKEN` | unset | Shared bearer token required by FastAPI; required in Docker Compose |
+| `RAG_API_URL` | unset | FastAPI URL used by Streamlit when configured |
 | `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | Default model used by task-specific model settings |
 | `OPENROUTER_RAG_MODEL` | `OPENROUTER_MODEL` | Model for RAG/general answers |
 | `OPENROUTER_EMBEDDING_MODEL` | `nvidia/nemotron-3.5-embed-8b:free` | OpenRouter embedding model used to index and retrieve PDF passages |
@@ -266,8 +380,9 @@ tools that send, purchase, or delete external data.
 
 ## Tests
 
-Run the focused pipeline tests:
+Run the unit tests and offline dataset validation:
 
 ```powershell
-python -m unittest discover -s tests
+uv run python -m unittest discover -s tests
+uv run python -m evaluation.run_evaluation
 ```

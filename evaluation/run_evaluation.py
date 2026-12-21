@@ -39,9 +39,10 @@ CORPUS_PAGES = [
         "with similar meaning, including paraphrases. BM25 contributes lexical "
         "retrieval that matches exact terms and rare keywords. Reciprocal Rank "
         "Fusion combines the rankings from dense and lexical retrieval into one "
-        "ranked list. A reranker then scores candidate passages against the query "
-        "so the most relevant evidence is prioritized. Combining dense and "
-        "keyword search improves coverage, and reranking improves ordering."
+        "ranked list. The current pipeline filters dense candidates with the "
+        "similarity scores returned by Qdrant; it does not use a separate "
+        "cross-encoder reranker. Comparing dense, lexical, and hybrid retrieval "
+        "is the purpose of the retrieval ablation."
     ),
     (
         "RAG evaluation measures both answer and retrieval quality. Faithfulness "
@@ -362,8 +363,7 @@ def main() -> None:
             _write_report(args.output, report)
         finally:
             backend.close_qdrant_client()
-            backend._usage_conn.close()
-            backend.conn.close()
+            backend.close_database()
     print(json.dumps(report["summary"], indent=2))
     print(f"Report written to {args.output.resolve()}")
 

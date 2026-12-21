@@ -4,9 +4,14 @@ import logging
 import os
 import time
 import uuid
+from types import SimpleNamespace
 
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
+
+from api_client import delete_document as api_delete_document
+from api_client import stream_chat as api_stream_chat
+from api_client import upload_document as api_upload_document
 
 st.set_page_config(
     page_title="RAG AI Workspace",
@@ -19,6 +24,7 @@ _require_auth_value = os.getenv("RAG_REQUIRE_AUTH", "false").strip().lower()
 if _require_auth_value not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
     raise ValueError("RAG_REQUIRE_AUTH must be a boolean value.")
 _AUTH_REQUIRED = _require_auth_value in {"1", "true", "yes", "on"}
+_API_ENABLED = bool(os.getenv("RAG_API_URL", "").strip())
 
 
 def _authenticated_user_id() -> str:
@@ -388,7 +394,14 @@ if thread_docs:
             "Delete",
             key=f"delete-document-{thread_key}-{document['document_id']}",
         ):
-            delete_document(USER_ID, thread_key, document["document_id"])
+            if _API_ENABLED:
+                api_delete_document(
+                    thread_key,
+                    document["document_id"],
+                    USER_ID,
+                )
+            else:
+                delete_document(USER_ID, thread_key, document["document_id"])
             st.rerun()
 else:
     st.sidebar.info("No PDF indexed yet.")
@@ -403,12 +416,20 @@ if uploaded_pdfs and st.sidebar.button("Index PDF(s)", use_container_width=True)
     with st.sidebar.status("Indexing PDFs…", expanded=True) as status_box:
         for uploaded_pdf in uploaded_pdfs:
             try:
-                summary = ingest_pdf(
-                    uploaded_pdf.getvalue(),
-                    thread_id=thread_key,
-                    filename=uploaded_pdf.name,
-                    user_id=USER_ID,
-                )
+                if _API_ENABLED:
+                    summary = api_upload_document(
+                        uploaded_pdf.getvalue(),
+                        uploaded_pdf.name,
+                        thread_key,
+                        USER_ID,
+                    )
+                else:
+                    summary = ingest_pdf(
+                        uploaded_pdf.getvalue(),
+                        thread_id=thread_key,
+                        filename=uploaded_pdf.name,
+                        user_id=USER_ID,
+                    )
             except (ValueError, RuntimeError) as exc:
                 failures += 1
                 st.sidebar.error(f"{uploaded_pdf.name}: {exc}")
@@ -490,6 +511,7 @@ if user_input:
     CONFIG = {
         "configurable": {
             "thread_id": checkpoint_thread_key,
+            "document_thread_id": thread_key,
             "user_id": USER_ID,
             "has_documents": bool(thread_docs),
             "memory_write_allowed": is_explicit_memory_request(user_input),
@@ -591,6 +613,29 @@ if user_input:
             )
 
     def ai_only_stream():
+        if _API_ENABLED:
+            for event in api_stream_chat(
+                user_input,
+                thread_key,
+                USER_ID,
+                bool(thread_docs),
+                CONFIG["configurable"]["model_override"],
+            ):
+                if event["event"] == "tool_call":
+                    start_tool(event.get("name"), event.get("tool_call_id"))
+                elif event["event"] == "tool_result":
+                    finish_tool(
+                        SimpleNamespace(
+                            name=event.get("name"),
+                            tool_call_id=event.get("tool_call_id"),
+                            status=event.get("status", "success"),
+                            content=event.get("content"),
+                        )
+                    )
+                elif event["event"] == "token":
+                    yield event.get("text", "")
+            return
+
         for message_chunk, _ in chatbot.stream(
             {"messages": [HumanMessage(content=user_input)]},
             config=CONFIG,

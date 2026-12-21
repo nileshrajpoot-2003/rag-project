@@ -2,6 +2,7 @@ import unittest
 import sqlite3
 import tempfile
 import uuid
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import httpx
@@ -60,7 +61,7 @@ class RagPipelineTests(unittest.TestCase):
         )
         self.assertEqual(
             backend._classify_query("Give detail about uploaded PDF", False),
-            ["document_search"],
+            ["document_summarize"],
         )
         self.assertFalse(invalid["input_valid"])
 
@@ -252,6 +253,16 @@ class RagPipelineTests(unittest.TestCase):
                 backend.retrieve_all_threads("local-user"),
                 ["legacy-thread"],
             )
+
+    def test_document_search_uses_the_unhashed_thread_scope(self):
+        config = {
+            "configurable": {
+                "thread_id": backend.scoped_thread_id("google:user-a", "thread-a"),
+                "document_thread_id": "thread-a",
+            }
+        }
+
+        self.assertEqual(backend._active_document_thread_id(config), "thread-a")
 
     def test_long_term_response_style_memory_is_scoped_and_explicit(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -981,13 +992,12 @@ class RagPipelineTests(unittest.TestCase):
                 metadata={"source": "guide.pdf", "page": 1, "section": "Intro"},
             )
         ]
-        with patch.dict(
-            "os.environ",
-            {"RAG_CHUNK_SIZE": "100", "RAG_CHUNK_OVERLAP": "10"},
+        with patch.object(backend.settings, "rag_chunk_size", 100), patch.object(
+            backend.settings, "rag_chunk_overlap", 10
         ):
             for strategy in ("recursive", "section", "parent_child"):
-                with self.subTest(strategy=strategy), patch.dict(
-                    "os.environ", {"RAG_CHUNK_STRATEGY": strategy}
+                with self.subTest(strategy=strategy), patch.object(
+                    backend.settings, "rag_chunk_strategy", strategy
                 ):
                     chunks, parents = backend._build_chunks(pages, strategy)
                     self.assertTrue(chunks)
@@ -995,7 +1005,7 @@ class RagPipelineTests(unittest.TestCase):
                         self.assertTrue(parents)
                         self.assertIn("parent_id", chunks[0].metadata)
 
-            with patch.dict("os.environ", {"RAG_CHUNK_STRATEGY": "semantic"}), patch.object(
+            with patch.object(backend.settings, "rag_chunk_strategy", "semantic"), patch.object(
                 backend,
                 "embeddings",
                 StubEmbeddings(lambda texts: [[1, 0], [1, 0], [0, 1]]),
@@ -1003,7 +1013,203 @@ class RagPipelineTests(unittest.TestCase):
                 chunks, _ = backend._build_chunks(pages, "semantic")
                 self.assertEqual(len(chunks), 2)
 
-    def test_qdrant_persists_scopes_documents_and_deletes_selected_file(self):
+    def test_reranker_uses_qdrant_scores_without_reembedding(self):
+        documents = [
+            Document(
+                page_content="Relevant evidence.",
+                metadata={
+                    "chunk_id": "doc-1",
+                    "_semantic_score": 0.81,
+                    "_rrf_score": 0.03,
+                },
+            ),
+            Document(
+                page_content="Weak evidence.",
+                metadata={
+                    "chunk_id": "doc-2",
+                    "_semantic_score": 0.12,
+                    "_rrf_score": 0.02,
+                },
+            ),
+        ]
+        with patch.object(backend, "embeddings") as embeddings:
+            results = backend._rerank_and_filter("query", documents, {})
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0][0], 0.81)
+        self.assertEqual(results[0][1].page_content, "Relevant evidence.")
+        embeddings.embed_query.assert_not_called()
+        embeddings.embed_documents.assert_not_called()
+
+    def test_bm25_only_search_uses_cached_per_document_index(self):
+        first_document = Document(
+            page_content="alpha unique keyword",
+            metadata={
+                "chunk_id": "doc-a-0",
+                "document_id": "doc-a",
+                "source": "a.pdf",
+                "page": 1,
+            },
+        )
+        second_document = Document(
+            page_content="beta separate keyword",
+            metadata={
+                "chunk_id": "doc-b-0",
+                "document_id": "doc-b",
+                "source": "b.pdf",
+                "page": 1,
+            },
+        )
+        index = {
+            "chunks": [first_document, second_document],
+            "chunks_by_document": {
+                "doc-a": [first_document],
+                "doc-b": [second_document],
+            },
+            "keyword_index": backend.BM25Okapi(
+                [backend._tokenize(first_document.page_content),
+                 backend._tokenize(second_document.page_content)]
+            ),
+            "keyword_indexes_by_document": {
+                "doc-a": backend.BM25Okapi(
+                    [backend._tokenize(first_document.page_content)]
+                ),
+                "doc-b": backend.BM25Okapi(
+                    [backend._tokenize(second_document.page_content)]
+                ),
+            },
+            "parent_documents": {},
+        }
+        with patch.object(backend, "_thread_search_index", return_value=index), patch(
+            "langgraph_rag_backend.BM25Okapi",
+            side_effect=AssertionError("filtered BM25 indexes must be cached"),
+        ), patch.object(
+            backend.settings, "rag_retrieval_mode", "bm25_only"
+        ), patch.object(
+            backend, "_get_qdrant_client", side_effect=AssertionError("no vector search")
+        ):
+            result = backend._search_documents(
+                "beta",
+                "user-a",
+                "thread-a",
+                document_ids=["doc-a"],
+            )
+
+        self.assertTrue(result["insufficient_context"])
+
+    def test_qdrant_client_supports_remote_server_configuration(self):
+        backend.close_qdrant_client()
+        with patch.object(
+            backend.settings,
+            "rag_qdrant_url",
+            "http://qdrant:6333",
+        ), patch.object(
+            backend.settings,
+            "rag_qdrant_api_key",
+            "test-token",
+        ), patch(
+            "langgraph_rag_backend.QdrantClient"
+        ) as qdrant_client:
+            client = backend._get_qdrant_client()
+            self.assertIs(client, qdrant_client.return_value)
+            qdrant_client.assert_called_once_with(
+                url="http://qdrant:6333",
+                api_key="test-token",
+            )
+            backend.close_qdrant_client()
+
+    def test_thread_search_cache_evicts_oldest_entry(self):
+        record = SimpleNamespace(
+            payload={
+                "document_id": "doc-a",
+                "page_content": "cached retrieval chunk",
+                "chunk_id": "doc-a-0",
+                "source": "a.pdf",
+                "page": 1,
+            }
+        )
+        with patch.object(backend, "_get_qdrant_client", return_value=Mock()), patch.object(
+            backend, "_collection_exists", return_value=True
+        ), patch.object(
+            backend, "_scroll_records", return_value=[record]
+        ), patch.object(
+            backend, "_THREAD_SEARCH_CACHE_MAX_SIZE", 2
+        ):
+            with backend._THREAD_SEARCH_CACHE_LOCK:
+                backend._THREAD_SEARCH_CACHE.clear()
+            backend._thread_search_index("user-a", "thread-1")
+            backend._thread_search_index("user-a", "thread-2")
+            backend._thread_search_index("user-a", "thread-3")
+
+        with backend._THREAD_SEARCH_CACHE_LOCK:
+            cache_keys = list(backend._THREAD_SEARCH_CACHE)
+            backend._THREAD_SEARCH_CACHE.clear()
+        self.assertEqual(len(cache_keys), 2)
+        self.assertNotIn(("user-a", "thread-1"), cache_keys)
+
+    def test_document_summarization_maps_all_pages_then_reduces(self):
+        records = [
+            SimpleNamespace(
+                payload={
+                    "page": page,
+                    "chunk_id": f"doc-a-{page}",
+                    "page_content": f"Page {page} " + ("evidence " * 130),
+                    "section": "Research",
+                }
+            )
+            for page in (1, 2, 3)
+        ]
+        model = Mock()
+        model.invoke.side_effect = [
+            AIMessage(content="Mapped summary one."),
+            AIMessage(content="Mapped summary two."),
+            AIMessage(content="Mapped summary three."),
+            AIMessage(content="Reduced document summary."),
+        ]
+        with patch.object(backend, "_get_qdrant_client", return_value=Mock()), patch.object(
+            backend, "_scroll_records", return_value=records
+        ), patch.object(
+            backend, "_summary_model", return_value=model
+        ), patch.object(
+            backend, "_record_model_usage"
+        ):
+            result = backend._summarize_one_document(
+                "user-a",
+                "thread-a",
+                {
+                    "document_id": "doc-a",
+                    "filename": "large.pdf",
+                    "documents": 3,
+                    "chunks": 3,
+                },
+                "",
+                2100,
+                "thread-a",
+            )
+
+        self.assertEqual(model.invoke.call_count, 4)
+        map_inputs = [
+            call.args[0][1].content
+            for call in model.invoke.call_args_list[:3]
+        ]
+        self.assertTrue(any("large.pdf, page 3" in text for text in map_inputs))
+        self.assertFalse(result["truncated"])
+        self.assertEqual(result["characters"], sum(
+            len(record.payload["page_content"]) for record in records
+        ))
+        self.assertIn("pages 1, 2, 3", result["content"][0]["citation"])
+        self.assertEqual(result["content"][0]["text"], "Reduced document summary.")
+
+    @patch.object(backend, "_record_model_usage")
+    @patch.object(backend, "_summary_model")
+    def test_qdrant_persists_scopes_documents_and_deletes_selected_file(
+        self,
+        summary_model,
+        record_model_usage,
+    ):
+        summary_model.return_value.invoke.return_value = AIMessage(
+            content="The document summary covers machine learning."
+        )
         thread_id = str(uuid.uuid4())
         other_thread_id = str(uuid.uuid4())
         single_doc_thread_id = str(uuid.uuid4())
@@ -1031,8 +1237,8 @@ class RagPipelineTests(unittest.TestCase):
         machine_pdf = make_pdf(machine_learning)
         ocean_pdf = make_pdf(ocean)
         backend.close_qdrant_client()
-        with tempfile.TemporaryDirectory() as qdrant_path, patch.dict(
-                "os.environ", {"RAG_QDRANT_PATH": qdrant_path}
+        with tempfile.TemporaryDirectory() as qdrant_path, patch.object(
+                backend.settings, "rag_qdrant_path", qdrant_path
             ), patch.object(
                 backend,
                 "USER_ID",
@@ -1179,7 +1385,7 @@ class RagPipelineTests(unittest.TestCase):
                     ]
                     self.assertTrue(rag_tool_messages)
                     self.assertIn(
-                        "Machine learning models learn patterns",
+                        "document summary covers machine learning",
                         str(rag_tool_messages[0].content),
                     )
                     self.assertTrue(
@@ -1207,13 +1413,10 @@ class RagPipelineTests(unittest.TestCase):
                             {"query": "Summarize ml.pdf"},
                             config={"configurable": {"thread_id": thread_id}},
                         )
-                    self.assertTrue(shortened_summary["truncated"])
-                    self.assertLessEqual(
-                        sum(
-                            len(part["text"])
-                            for part in shortened_summary["documents"][0]["content"]
-                        ),
-                        20,
+                    self.assertFalse(shortened_summary["truncated"])
+                    self.assertEqual(
+                        shortened_summary["documents"][0]["content"][0]["text"],
+                        "The document summary covers machine learning.",
                     )
 
                     with patch.object(backend, "USER_ID", "user-b"):
