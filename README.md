@@ -144,6 +144,22 @@ Compose deployment is single-host: do not scale the API or UI replicas against
 the shared SQLite database. Use a server database/checkpointer before scaling
 across hosts.
 
+## Free public demo (Streamlit Community Cloud)
+
+The repo is ready to deploy on [Streamlit Community Cloud](https://share.streamlit.io) at no cost:
+
+1. Sign in with GitHub and choose **Create app** → this repository, branch `main`,
+   main file `streamlit_rag_frontend.py`.
+2. Under **Advanced settings**, pick **Python 3.12** and paste the secrets from
+   [`deploy/streamlit-cloud/secrets.example.toml`](deploy/streamlit-cloud/secrets.example.toml)
+   (use a dedicated, revocable OpenRouter key).
+3. Deploy. `requirements.txt` installs the Python packages and `packages.txt` installs Tesseract for OCR.
+
+`RAG_DEMO_MODE=true` gives every visitor an isolated session, shows a privacy notice
+and caps questions per session. The cloud filesystem is temporary, so uploaded PDFs and
+chat history are cleared whenever the app restarts, and the first start downloads the
+~130 MB embedding model. For a persistent multi-user deployment use Docker Compose below.
+
 ## RAG pipeline
 
 - PyMuPDF validates PDFs, extracts page-level text and tables, detects likely
