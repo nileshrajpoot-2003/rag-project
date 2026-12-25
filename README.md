@@ -1,6 +1,7 @@
 # Agentic RAG PDF Chatbot
 
 [![Tests](https://github.com/nileshrajpoot-2003/rag-project/actions/workflows/tests.yml/badge.svg)](https://github.com/nileshrajpoot-2003/rag-project/actions/workflows/tests.yml)
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://nilesh-rag-pdf-chatbot.streamlit.app/)
 
 An agentic PDF assistant that parses and indexes documents, retrieves evidence
 with Qdrant and BM25, and streams citation-grounded answers through a LangGraph
@@ -9,9 +10,10 @@ service backed by persistent Qdrant storage.
 
 ![RAG workspace answering a question about a PDF, with page citations](docs/images/rag_chat.png)
 
-**Live demo:** Not deployed yet. The Docker setup runs locally at
-`http://127.0.0.1:8502`; a public link still requires a hosting account, domain,
-and production credentials.
+**🚀 Live demo: [nilesh-rag-pdf-chatbot.streamlit.app](https://nilesh-rag-pdf-chatbot.streamlit.app/)**
+Upload a PDF, click **Index PDF(s)**, and ask questions. The demo is free and public: don't upload
+private documents, sessions are isolated and cleared on restart, and the free host may take a
+minute to wake up after idle time.
 
 ## Demo
 
