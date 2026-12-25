@@ -140,8 +140,8 @@ class RagPipelineTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "LANGSMITH_API_KEY"):
             backend._validate_langsmith_config("true", "", "agent-id", "local")
-        with self.assertRaisesRegex(RuntimeError, "LANGSMITH_AGENT_ID"):
-            backend._validate_langsmith_config("true", "key", "", "local")
+        # An agent id is optional metadata, not a requirement for tracing.
+        self.assertTrue(backend._validate_langsmith_config("true", "key", "", "local"))
         with self.assertRaisesRegex(ValueError, "LANGSMITH_AGENT_ENVIRONMENT"):
             backend._validate_langsmith_config("true", "key", "agent-id", "test")
         self.assertTrue(
@@ -514,7 +514,9 @@ class RagPipelineTests(unittest.TestCase):
 
     def test_model_binding_can_require_rag_tool(self):
         model = Mock()
-        with patch.object(backend, "ChatOpenAI", return_value=model):
+        with patch.object(backend, "ChatOpenAI", return_value=model), patch.object(
+            backend, "openrouter_api_key", "test-key"
+        ):
             backend._model_with_tools.cache_clear()
             try:
                 backend._model_with_tools("test-model", require_rag_tool=True)

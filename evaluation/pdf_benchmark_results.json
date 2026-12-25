@@ -1,0 +1,105 @@
+{
+  "created_at": "2026-12-25T14:12:57.848754+00:00",
+  "document": "Attention Is All You Need (arXiv:1706.03762), 15 pages",
+  "embedding_model": "BAAI/bge-small-en-v1.5",
+  "cases": 14,
+  "note": "Retrieval only. Reference pages are located automatically from evidence snippets.",
+  "results": [
+    {
+      "chunk_strategy": "recursive",
+      "retrieval_mode": "vector_only",
+      "chunks": 56,
+      "hit_at_1": 0.6428571428571429,
+      "hit_at_5": 1.0,
+      "mrr": 0.7797619047619048
+    },
+    {
+      "chunk_strategy": "recursive",
+      "retrieval_mode": "bm25_only",
+      "chunks": 56,
+      "hit_at_1": 0.8571428571428571,
+      "hit_at_5": 1.0,
+      "mrr": 0.9285714285714286
+    },
+    {
+      "chunk_strategy": "recursive",
+      "retrieval_mode": "hybrid",
+      "chunks": 56,
+      "hit_at_1": 0.8571428571428571,
+      "hit_at_5": 1.0,
+      "mrr": 0.9047619047619048
+    },
+    {
+      "chunk_strategy": "semantic",
+      "retrieval_mode": "vector_only",
+      "chunks": 991,
+      "hit_at_1": 0.9285714285714286,
+      "hit_at_5": 1.0,
+      "mrr": 0.9428571428571428
+    },
+    {
+      "chunk_strategy": "semantic",
+      "retrieval_mode": "bm25_only",
+      "chunks": 991,
+      "hit_at_1": 0.7142857142857143,
+      "hit_at_5": 0.8571428571428571,
+      "mrr": 0.7738095238095238
+    },
+    {
+      "chunk_strategy": "semantic",
+      "retrieval_mode": "hybrid",
+      "chunks": 991,
+      "hit_at_1": 0.7857142857142857,
+      "hit_at_5": 0.9285714285714286,
+      "mrr": 0.8357142857142856
+    },
+    {
+      "chunk_strategy": "section",
+      "retrieval_mode": "vector_only",
+      "chunks": 56,
+      "hit_at_1": 0.7142857142857143,
+      "hit_at_5": 1.0,
+      "mrr": 0.8273809523809524
+    },
+    {
+      "chunk_strategy": "section",
+      "retrieval_mode": "bm25_only",
+      "chunks": 56,
+      "hit_at_1": 0.8571428571428571,
+      "hit_at_5": 1.0,
+      "mrr": 0.9285714285714286
+    },
+    {
+      "chunk_strategy": "section",
+      "retrieval_mode": "hybrid",
+      "chunks": 56,
+      "hit_at_1": 0.8571428571428571,
+      "hit_at_5": 1.0,
+      "mrr": 0.9047619047619048
+    },
+    {
+      "chunk_strategy": "parent_child",
+      "retrieval_mode": "vector_only",
+      "chunks": 134,
+      "hit_at_1": 0.8571428571428571,
+      "hit_at_5": 1.0,
+      "mrr": 0.9285714285714286
+    },
+    {
+      "chunk_strategy": "parent_child",
+      "retrieval_mode": "bm25_only",
+      "chunks": 134,
+      "hit_at_1": 0.8571428571428571,
+      "hit_at_5": 1.0,
+      "mrr": 0.9285714285714286
+    },
+    {
+      "chunk_strategy": "parent_child",
+      "retrieval_mode": "hybrid",
+      "chunks": 134,
+      "hit_at_1": 0.9285714285714286,
+      "hit_at_5": 1.0,
+      "mrr": 0.9642857142857143
+    }
+  ]
+}

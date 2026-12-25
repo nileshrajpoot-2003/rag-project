@@ -80,10 +80,7 @@ def _stream_chat(request: ChatRequest) -> Iterator[str]:
             "model_override": request.model_override,
             "_model_retry_tracker": {"attempts": 0, "fallback_calls": 0},
         },
-        "metadata": {
-            "thread_id": backend.langsmith_thread_id(thread_id),
-            "application": "rag-pdf-chatbot",
-        },
+        "metadata": backend.langsmith_run_metadata(thread_id, "fastapi"),
         "tags": ["agentic-rag", "fastapi"],
         "run_name": "chat_turn",
         "recursion_limit": 3 * backend.MAX_TOOL_ROUNDS + 10,

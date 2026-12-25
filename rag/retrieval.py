@@ -71,5 +71,11 @@ def rerank_and_filter(
         )
         if semantic_score is None or score >= threshold:
             scored.append((score, document))
-    scored.sort(key=lambda result: result[0], reverse=True)
+    # Rank by the fused (RRF) score when there is one, so BM25 evidence is not buried
+    # beneath vector scores. The returned score stays the semantic similarity when
+    # available, which is what the relevance threshold and the UI use.
+    scored.sort(
+        key=lambda result: result[1].metadata.get("_rrf_score", result[0]),
+        reverse=True,
+    )
     return scored[:final_results]

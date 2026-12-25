@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     openrouter_fallback_model: str = ""
     openrouter_vision_fallback_model: str = ""
     openrouter_embedding_model: str = "nvidia/nemotron-3.5-embed-8b:free"
+    # "local" runs a free ONNX embedding model on this machine (no API key needed).
+    rag_embedding_provider: Literal["local", "openrouter"] = "local"
+    rag_embedding_model: str = "BAAI/bge-small-en-v1.5"
     openrouter_timeout_seconds: float = Field(default=45, gt=0)
     openrouter_retry_attempts: int = Field(default=2, ge=1)
 
@@ -29,7 +32,7 @@ class Settings(BaseSettings):
     rag_qdrant_path: Path = Path("qdrant_storage")
     rag_qdrant_url: str = ""
     rag_qdrant_api_key: str = ""
-    rag_qdrant_collection: str = "rag_documents_nvidia_embed_8b"
+    rag_qdrant_collection: str = "rag_documents_bge_small_en_v1.5"
     rag_chunk_strategy: Literal[
         "recursive", "semantic", "section", "parent_child"
     ] = "section"
@@ -50,6 +53,9 @@ class Settings(BaseSettings):
     langsmith_tracing: str = "false"
     langsmith_api_key: str = ""
     langsmith_agent_id: str = ""
+    langsmith_project: str = "agentic-rag-pdf-chatbot"
+    langsmith_endpoint: str = ""
+    langsmith_workspace_id: str = ""
     langsmith_agent_environment: str = "local"
 
     @model_validator(mode="after")

@@ -1,0 +1,14 @@
+{"id":"att-01","query":"What BLEU score did the big Transformer reach on English-to-German translation?","evidence":"28.4 BLEU on the WMT 2014 English-to-German"}
+{"id":"att-02","query":"How many identical layers make up the encoder stack?","evidence":"composed of a stack of N = 6 identical layers"}
+{"id":"att-03","query":"How many parallel attention heads does the model use?","evidence":"we employ h = 8 parallel attention layers"}
+{"id":"att-04","query":"Which optimizer was used to train the models?","evidence":"We used the Adam optimizer"}
+{"id":"att-05","query":"What label smoothing value was used during training?","evidence":"we employed label smoothing of value"}
+{"id":"att-06","query":"What hardware were the models trained on?","evidence":"one machine with 8 NVIDIA P100 GPUs"}
+{"id":"att-07","query":"How is information about token position injected into the model?","evidence":"we use sine and cosine functions of different frequencies"}
+{"id":"att-08","query":"How large is the inner layer of the position-wise feed-forward network?","evidence":"the inner-layer has dimensionality dff = 2048"}
+{"id":"att-09","query":"How many sentence pairs are in the English-French training dataset?","evidence":"36M sentences"}
+{"id":"att-10","query":"For how many steps were the big models trained?","evidence":"The big models were trained for 300,000 steps (3.5 days)"}
+{"id":"att-11","query":"Where is dropout applied inside the model?","evidence":"We apply dropout [33] to the output of each sub-layer"}
+{"id":"att-12","query":"How do self-attention layers compare with recurrent layers in speed?","evidence":"Self-attention layers are faster than recurrent layers"}
+{"id":"att-13","query":"Which other task was used to test whether the Transformer generalizes?","evidence":"English constituency parsing"}
+{"id":"att-14","query":"Why are the dot products scaled by the square root of the key dimension?","evidence":"we suspect that for large values of dk"}

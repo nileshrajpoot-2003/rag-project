@@ -7,11 +7,23 @@ with Qdrant and BM25, and streams citation-grounded answers through a LangGraph
 workflow. The Streamlit workspace can run locally or use a private FastAPI
 service backed by persistent Qdrant storage.
 
-![RAG AI Workspace empty-state preview](docs/assets/rag-workspace.svg)
+![RAG workspace answering a question about a PDF, with page citations](docs/images/rag_chat.png)
 
 **Live demo:** Not deployed yet. The Docker setup runs locally at
 `http://127.0.0.1:8502`; a public link still requires a hosting account, domain,
 and production credentials.
+
+## Demo
+
+▶️ **[Watch the 70-second demo video](docs/demo/rag_chatbot_demo.mp4)**: upload a PDF, index it, and ask questions.
+
+| Index a PDF | Inspect the retrieved sources |
+| --- | --- |
+| ![PDF indexed: 1 document, 15 pages, 56 chunks](docs/images/rag_indexed.png) | ![Sources and retrieved passages with page numbers](docs/images/rag_sources.png) |
+
+The demo uses the public paper *Attention Is All You Need* (arXiv:1706.03762). Answers cite the
+file and page, and the sidebar shows live request, latency, and tool-success metrics. Embeddings
+run locally; only the chat model call leaves the machine.
 
 ## Architecture
 
@@ -28,7 +40,7 @@ flowchart LR
     UI -.->|conversation and metrics reads| SQLite
     API --> Parse[Text, table, and OCR parsing]
     Parse --> Chunk[Four chunking strategies]
-    Chunk --> Embed[OpenRouter embeddings]
+    Chunk --> Embed[Local BGE embeddings]
     Embed --> Qdrant
 ```
 
@@ -48,32 +60,37 @@ graph TD
 
 ## Evaluation snapshot
 
-The bundled dataset has **39 cases**, including **24 page-grounded retrieval
-cases**. The local dataset validation passes. Model-derived scores are not
-published yet: the configured OpenRouter embedding endpoint returned a
-provider-side `DEGRADED` error during the requested live ablation run. No
-tool-selection, citation, or Ragas score is claimed without a completed run.
+**Retrieval benchmark on a real paper.** `python -m evaluation.run_pdf_benchmark` indexes the
+15-page paper *Attention Is All You Need* and asks 14 factual questions
+([`evaluation/pdf_cases.jsonl`](evaluation/pdf_cases.jsonl)). The correct pages are found
+automatically by locating each question's evidence sentence in the PDF text, so nothing is
+hand-labelled. It is retrieval-only and free: it uses local `BAAI/bge-small-en-v1.5`
+embeddings and makes no chat-model calls. Each cell is **hit@1 / MRR**:
 
-| Evaluation | Result |
-| --- | --- |
-| Dataset validation | 39 / 39 cases valid |
-| Page-grounded retrieval cases | 24 |
-| Tool-selection / citation accuracy | Not measured — live provider unavailable |
-| Ragas faithfulness / relevancy / context scores | Not measured — live provider unavailable |
-
-Retrieval ablations are implemented for the following matrix; results remain
-pending a working embedding model:
-
-| Chunking strategy | Vector-only | BM25-only | Hybrid |
+| Chunking strategy | Vector-only | BM25-only | Hybrid (RRF) |
 | --- | --- | --- | --- |
-| Recursive | Pending | Pending | Pending |
-| Semantic | Pending | Pending | Pending |
-| Section-aware | Pending | Pending | Pending |
-| Parent-child | Pending | Pending | Pending |
+| Recursive | 0.64 / 0.78 | 0.86 / 0.93 | **0.86 / 0.90** |
+| Semantic | 0.93 / 0.94 | 0.71 / 0.77 | **0.79 / 0.84** |
+| Section-aware (default) | 0.71 / 0.83 | 0.86 / 0.93 | **0.86 / 0.90** |
+| Parent-child | 0.86 / 0.93 | 0.86 / 0.93 | **0.93 / 0.96** |
+
+- In the default setup (section-aware + hybrid) the correct page is the **top result for
+  86%** of questions and **within the top 5 for 100%**
+  (MRR 0.90).
+- Hybrid helps most with recursive, section-aware and parent-child chunks. With very small
+  sentence-level *semantic* chunks (991 chunks), BM25 adds noise and vector-only is better.
+- Fourteen questions on one document is a small sample, so differences of one or two questions
+  are not conclusive. Treat this as a sanity check and a regression harness, not a leaderboard.
+
+**Other checks.** The bundled dataset has **39 cases** (24 page-grounded) and passes validation.
+The built-in 4-page ablation corpus is too small to separate strategies, since the top 5 results
+cover the whole document, so its numbers are not reported here. Answer-level scores
+(tool selection, citation accuracy, Ragas) have not been measured.
 
 ## Setup
 
-1. Copy `.env.example` to `.env` and set `OPENROUTER_API_KEY`.
+1. Copy `.env.example` to `.env` and set `OPENROUTER_API_KEY` (a free key is enough). It is
+   used for chat answers only; embeddings run locally and need no key.
 2. Install `uv`, create a virtual environment, and install the locked dependencies:
 
    ```powershell
@@ -134,11 +151,12 @@ across hosts.
   font-size/boldness heuristic and can misclassify unusual layouts; verify
   section labels for complex PDFs.
 - `RAG_CHUNK_STRATEGY` supports `recursive`, `semantic`, `section`, and
-  `parent_child`. Semantic chunking makes additional embedding API calls.
+  `parent_child`. Semantic chunking embeds every sentence, which is fast with local embeddings.
 - `RAG_RETRIEVAL_MODE` selects `vector_only`, `bm25_only`, or `hybrid` search.
-- The default embedding model is OpenRouter's free
-  `nvidia/nemotron-3.5-embed-8b:free`; it still requires a valid OpenRouter API
-  key and is subject to provider availability and rate limits.
+- Embeddings run **locally** by default: `BAAI/bge-small-en-v1.5` (384 dimensions) through
+  `fastembed` (ONNX, no PyTorch, no API key, about 130 MB downloaded on first use). Set
+  `RAG_EMBEDDING_PROVIDER=openrouter` to use a hosted model instead; use a different
+  `RAG_QDRANT_COLLECTION` when you switch, because vectors from different models must not mix.
 - Qdrant persists document vectors and metadata in the local
   `RAG_QDRANT_PATH` directory (default: `qdrant_storage/`) or at the server
   configured by `RAG_QDRANT_URL`. FAISS was in-memory, so old uploaded PDFs
@@ -221,7 +239,8 @@ server supports independent API and UI processes, but the shared SQLite
 database remains a single-host deployment constraint. Back up both persistent
 volumes to preserve indexed documents, conversations, and preferences.
 
-Indexing sends extracted PDF text to the configured OpenRouter embedding API.
+With the default local embeddings, indexing and retrieval keep PDF text on your machine
+(`RAG_EMBEDDING_PROVIDER=openrouter` sends extracted text to the embedding API instead).
 Questions and retrieved passages are sent to the configured OpenRouter chat
 model. Web-search queries are sent to DuckDuckGo. LangSmith tracing is disabled
 by default; if enabled, prompts, retrieved passages, and tool inputs/outputs
@@ -231,8 +250,7 @@ before uploading sensitive documents.
 The relevance threshold and chunking settings are configurable because their
 best values depend on the embedding model and the documents. The ablation
 runner compares the four chunking strategies with vector-only, BM25-only, and
-hybrid retrieval; publish its results when a working embedding provider is
-available.
+hybrid retrieval; see the evaluation snapshot above for measured results.
 
 ## Evaluation
 
@@ -270,11 +288,16 @@ questions; no answer-model or Ragas judge calls):
 uv run python -m evaluation.run_ablations
 ```
 
-The report defaults to `evaluation/ablation_results.json`. Both the live answer
-benchmark and ablation require a working embedding provider; the configured
-OpenRouter free embedding model returned `DEGRADED` when this project attempted
-the requested run. A different provider/model must be configured before
-publishing performance scores.
+The report defaults to `evaluation/ablation_results.json`. The ablation needs no API key
+with local embeddings, but its 4-page corpus is too small to be informative. For a meaningful
+retrieval comparison use the real-document benchmark:
+
+```powershell
+uv run python -m evaluation.run_pdf_benchmark
+```
+
+It downloads the paper from arXiv, writes `evaluation/pdf_benchmark_results.json`, and is
+free to run. The live answer benchmark (`--run`) still calls the chat model.
 
 Ragas judge scores for faithfulness, answer relevancy, context precision, and
 context recall are optional and make additional model calls:
@@ -290,25 +313,27 @@ intentionally not run by the regular unit-test suite.
 
 ## Observability
 
-LangSmith tracing is disabled by default. To enable it, create a LangSmith
-agent, create an API key in that workspace, and set these values in `.env`:
+LangSmith tracing is **off by default** and takes three lines to enable. Create a free API key at
+[smith.langchain.com](https://smith.langchain.com), then add this to `.env` and restart:
 
 ```text
 LANGSMITH_TRACING=true
 LANGSMITH_API_KEY=your-langsmith-api-key
-LANGSMITH_AGENT_ID=your-agent-id
-LANGSMITH_AGENT_ENVIRONMENT=local
+LANGSMITH_PROJECT=agentic-rag-pdf-chatbot
 ```
 
-Set `LANGSMITH_ENDPOINT` for a non-US region and `LANGSMITH_WORKSPACE_ID` when
-the API key is associated with multiple workspaces. Restart Streamlit after
-changing these settings. With tracing enabled, LangChain/LangGraph traces
-include model, graph, tool, and retrieval runs with timing, token metadata, and
-inputs/outputs. This can transmit user prompts, PDF passages, and tool results
-to LangSmith; enable it only for data permitted by your privacy and retention
-requirements. The app displays a warning while tracing is enabled and uses a
-hashed thread ID in its explicit trace metadata.
-For setup details, see the [LangSmith tracing guide](https://docs.langchain.com/langsmith/trace-with-langchain).
+Every chat turn becomes one trace named `chat_turn`, with child spans for each graph node, the
+`rag_tool` call, the `search_documents` **retriever** span (query, retrieved chunks, latency)
+and each LLM call (model, tokens, latency). Runs are tagged `agentic-rag` plus `streamlit` or
+`fastapi`, and carry metadata for the embedding model, retrieval mode, chunking strategy,
+environment, and a hashed thread ID. That makes it easy to filter traces and compare
+configurations. `LANGSMITH_AGENT_ID` and `LANGSMITH_AGENT_ENVIRONMENT` are optional labels;
+set `LANGSMITH_ENDPOINT` for a non-US region and `LANGSMITH_WORKSPACE_ID` if your key spans
+several workspaces.
+
+Tracing can transmit user prompts, retrieved PDF passages and tool results to LangSmith, so
+enable it only for data you are allowed to share. The app shows a warning while it is on.
+See the [LangSmith tracing guide](https://docs.langchain.com/langsmith/trace-with-langchain).
 
 The sidebar also shows local runtime totals for requests, error rate, average
 latency, tool success, model retries, and fallback use. These aggregate counts
@@ -340,7 +365,9 @@ set the relevant `.env` values and restart the app to change its options.
 | `RAG_QDRANT_PATH` | `qdrant_storage` | Persistent local Qdrant data directory when no server URL is set |
 | `RAG_QDRANT_URL` | unset | Optional Qdrant server URL; used by Docker Compose |
 | `RAG_QDRANT_API_KEY` | unset | Optional Qdrant server API key |
-| `RAG_QDRANT_COLLECTION` | `rag_documents_nvidia_embed_8b` | Qdrant collection name |
+| `RAG_QDRANT_COLLECTION` | `rag_documents_bge_small_en_v1.5` | Qdrant collection name (change it when you change embedding model) |
+| `RAG_EMBEDDING_PROVIDER` | `local` | `local` (free, on-device) or `openrouter` |
+| `RAG_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | Local embedding model used when the provider is `local` |
 | `RAG_CHUNK_STRATEGY` | `section` | `recursive`, `semantic`, `section`, or `parent_child` |
 | `RAG_RETRIEVAL_MODE` | `hybrid` | `vector_only`, `bm25_only`, or `hybrid` |
 | `RAG_CHUNK_SIZE` | `1000` | Chunk size for recursive/section/semantic strategies |
@@ -360,7 +387,7 @@ set the relevant `.env` values and restart the app to change its options.
 | `RAG_API_URL` | unset | FastAPI URL used by Streamlit when configured |
 | `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | Default model used by task-specific model settings |
 | `OPENROUTER_RAG_MODEL` | `OPENROUTER_MODEL` | Model for RAG/general answers |
-| `OPENROUTER_EMBEDDING_MODEL` | `nvidia/nemotron-3.5-embed-8b:free` | OpenRouter embedding model used to index and retrieve PDF passages |
+| `OPENROUTER_EMBEDDING_MODEL` | `nvidia/nemotron-3.5-embed-8b:free` | Hosted embedding model, only used when `RAG_EMBEDDING_PROVIDER=openrouter` |
 | `OPENROUTER_VISION_MODEL` | unset | Optional image-capable model for multimodal graph inputs |
 | `OPENROUTER_FALLBACK_MODEL` | `OPENROUTER_MODEL` | Fallback for RAG answers; set to a different compatible model to activate fallback |
 | `OPENROUTER_VISION_FALLBACK_MODEL` | unset | Optional fallback for the vision model |
@@ -368,8 +395,9 @@ set the relevant `.env` values and restart the app to change its options.
 | `OPENROUTER_RETRY_ATTEMPTS` | `2` | Total attempts per model before fallback |
 | `OPENROUTER_EVAL_MODEL` | `OPENROUTER_RAG_MODEL` | Optional Ragas judge model |
 | `LANGSMITH_TRACING` | `false` | Enable LangChain/LangGraph traces to LangSmith |
-| `LANGSMITH_API_KEY` | unset | LangSmith workspace API key, required when tracing is enabled |
-| `LANGSMITH_AGENT_ID` | unset | Existing LangSmith agent identifier, required when tracing is enabled |
+| `LANGSMITH_API_KEY` | unset | LangSmith API key, required when tracing is enabled |
+| `LANGSMITH_PROJECT` | `agentic-rag-pdf-chatbot` | LangSmith project that receives the traces |
+| `LANGSMITH_AGENT_ID` | unset | Optional agent identifier added to trace metadata |
 | `LANGSMITH_AGENT_ENVIRONMENT` | `local` | LangSmith trace environment: `local`, `development`, `staging`, or `production` |
 | `LANGSMITH_ENDPOINT` | SDK default | Optional regional LangSmith API endpoint |
 | `LANGSMITH_WORKSPACE_ID` | unset | Optional workspace selector for multi-workspace API keys |

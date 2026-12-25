@@ -31,6 +31,7 @@ from langchain_core.messages import (
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langsmith import traceable
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -78,10 +79,6 @@ def _validate_langsmith_config(
         raise RuntimeError(
             "LANGSMITH_API_KEY is required when LANGSMITH_TRACING is enabled."
         )
-    if not agent_id.strip():
-        raise RuntimeError(
-            "Create a LangSmith agent and set LANGSMITH_AGENT_ID to enable tracing."
-        )
     if agent_environment.strip().lower() not in {
         "local",
         "development",
@@ -106,10 +103,46 @@ LANGSMITH_TRACING_ENABLED = _validate_langsmith_config(
 os.environ["LANGSMITH_TRACING"] = (
     "true" if LANGSMITH_TRACING_ENABLED else "false"
 )
+if not LANGSMITH_AGENT_ID:
+    # The LangSmith client refuses to trace when an agent environment is set without
+    # an agent id. The id is optional here, so drop the half-configured pair.
+    os.environ.pop("LANGSMITH_AGENT_ENVIRONMENT", None)
+    os.environ.pop("LANGSMITH_AGENT_ID", None)
+if LANGSMITH_TRACING_ENABLED:
+    # Settings reads .env itself but does not export it, so the LangSmith client
+    # would never see the key. Export the tracing settings explicitly.
+    os.environ["LANGSMITH_API_KEY"] = settings.langsmith_api_key.strip()
+    os.environ["LANGSMITH_PROJECT"] = settings.langsmith_project.strip()
+    if settings.langsmith_endpoint.strip():
+        os.environ["LANGSMITH_ENDPOINT"] = settings.langsmith_endpoint.strip()
+    if settings.langsmith_workspace_id.strip():
+        os.environ["LANGSMITH_WORKSPACE_ID"] = settings.langsmith_workspace_id.strip()
 
 
 def langsmith_thread_id(thread_id: str) -> str:
     return hashlib.sha256(str(thread_id).encode("utf-8")).hexdigest()
+
+
+def embedding_model_name() -> str:
+    if settings.rag_embedding_provider == "local":
+        return settings.rag_embedding_model
+    return settings.openrouter_embedding_model
+
+
+def langsmith_run_metadata(thread_id: str, interface: str) -> dict[str, Any]:
+    """Metadata attached to every traced chat turn (no document content)."""
+    metadata: dict[str, Any] = {
+        "thread_id": langsmith_thread_id(thread_id),
+        "application": "rag-pdf-chatbot",
+        "interface": interface,
+        "environment": LANGSMITH_AGENT_ENVIRONMENT,
+        "embedding_model": embedding_model_name(),
+        "retrieval_mode": settings.rag_retrieval_mode,
+        "chunk_strategy": settings.rag_chunk_strategy,
+    }
+    if LANGSMITH_AGENT_ID:
+        metadata["agent_id"] = LANGSMITH_AGENT_ID
+    return metadata
 
 
 # -------------------
@@ -139,8 +172,25 @@ MODEL_TIMEOUT_SECONDS = settings.openrouter_timeout_seconds
 MODEL_RETRY_ATTEMPTS = settings.openrouter_retry_attempts
 
 
+class _LocalEmbeddings:
+    """Free on-device embeddings (ONNX via fastembed); no API key or network at query time."""
+
+    def __init__(self, model_name: str):
+        from fastembed import TextEmbedding
+
+        self._model = TextEmbedding(model_name=model_name)
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [vector.tolist() for vector in self._model.embed(texts)]
+
+    def embed_query(self, text: str) -> list[float]:
+        return next(iter(self._model.query_embed(text))).tolist()
+
+
 @lru_cache(maxsize=1)
 def _get_embeddings():
+    if settings.rag_embedding_provider == "local":
+        return _LocalEmbeddings(settings.rag_embedding_model)
     if not openrouter_api_key:
         raise RuntimeError("OPENROUTER_API_KEY is required for embedding requests.")
     return OpenAIEmbeddings(
@@ -556,6 +606,7 @@ def _validate_query(query: str) -> Optional[str]:
     return None
 
 
+@traceable(name="search_documents", run_type="retriever")
 def _search_documents(
     query: str,
     user_id: str,

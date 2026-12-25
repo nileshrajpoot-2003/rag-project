@@ -124,11 +124,11 @@ def _query_for_case(case: dict[str, Any], max_query_length: int) -> str:
     return case["query"]
 
 
-def _load_backend(temporary_root: Path):
+def _load_backend(temporary_root: Path, require_openrouter_key: bool = True):
     from dotenv import load_dotenv
 
     load_dotenv(PROJECT_ROOT / ".env")
-    if not os.getenv("OPENROUTER_API_KEY"):
+    if require_openrouter_key and not os.getenv("OPENROUTER_API_KEY"):
         raise RuntimeError(
             "Set OPENROUTER_API_KEY in .env or the environment before a live run."
         )

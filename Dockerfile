@@ -4,7 +4,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     RAG_REQUIRE_AUTH=true \
     RAG_DATABASE_PATH=/app/data/chatbot.db \
-    RAG_QDRANT_PATH=/app/data/qdrant_storage
+    RAG_QDRANT_PATH=/app/data/qdrant_storage \
+    FASTEMBED_CACHE_PATH=/app/data/fastembed_cache
 
 WORKDIR /app
 

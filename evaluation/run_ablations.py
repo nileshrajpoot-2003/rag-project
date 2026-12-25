@@ -64,16 +64,17 @@ def run_ablations(
     from dotenv import load_dotenv
 
     load_dotenv(PROJECT_ROOT / ".env")
-    if not os.getenv("OPENROUTER_API_KEY"):
+    needs_key = os.getenv("RAG_EMBEDDING_PROVIDER", "local") == "openrouter"
+    if needs_key and not os.getenv("OPENROUTER_API_KEY"):
         raise RuntimeError(
-            "Set OPENROUTER_API_KEY in .env or the environment before running "
-            "retrieval ablations."
+            "Set OPENROUTER_API_KEY in .env or the environment, or use the free "
+            "local embeddings (RAG_EMBEDDING_PROVIDER=local)."
         )
 
     results = []
     with tempfile.TemporaryDirectory(prefix="rag-ablations-") as directory:
         root = Path(directory)
-        backend = _load_backend(root)
+        backend = _load_backend(root, require_openrouter_key=needs_key)
         thread_id = "retrieval-ablation"
         try:
             for strategy in strategies:
