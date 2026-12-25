@@ -25,9 +25,17 @@ if _require_auth_value not in {"1", "true", "yes", "on", "0", "false", "no", "of
     raise ValueError("RAG_REQUIRE_AUTH must be a boolean value.")
 _AUTH_REQUIRED = _require_auth_value in {"1", "true", "yes", "on"}
 _API_ENABLED = bool(os.getenv("RAG_API_URL", "").strip())
+# Public demo mode: no sign-in, but every browser session gets its own private
+# identity so visitors never see each other's chats or documents.
+_DEMO_MODE = os.getenv("RAG_DEMO_MODE", "false").strip().lower() in {"1", "true", "yes", "on"}
+_DEMO_MESSAGE_LIMIT = int(os.getenv("RAG_DEMO_MESSAGE_LIMIT", "25"))
 
 
 def _authenticated_user_id() -> str:
+    if _DEMO_MODE and not _AUTH_REQUIRED:
+        if "_demo_user_id" not in st.session_state:
+            st.session_state["_demo_user_id"] = f"demo:{uuid.uuid4().hex}"
+        return st.session_state["_demo_user_id"]
     if not _AUTH_REQUIRED:
         return os.getenv("RAG_USER_ID", "local-user").strip() or "local-user"
 
@@ -283,6 +291,12 @@ selected_thread = None
 
 # ============================ Sidebar ============================
 st.sidebar.title("Agentic RAG PDF Chatbot")
+if _DEMO_MODE:
+    st.sidebar.warning(
+        "Public demo. Do not upload private or sensitive documents. "
+        "Your chats and files are kept only for this browser session and are "
+        f"cleared when the demo restarts. Limit: {_DEMO_MESSAGE_LIMIT} questions per session."
+    )
 if _AUTH_REQUIRED:
     st.sidebar.caption(f"Signed in as {st.user.get('email', 'Google user')}")
     st.sidebar.button("Sign out", on_click=st.logout, use_container_width=True)
@@ -504,6 +518,15 @@ user_input = st.chat_input(
     "Ask questions about your PDFs",
     max_chars=MAX_QUERY_LENGTH,
 )
+
+if user_input and _DEMO_MODE:
+    st.session_state["_demo_questions"] = st.session_state.get("_demo_questions", 0) + 1
+    if st.session_state["_demo_questions"] > _DEMO_MESSAGE_LIMIT:
+        st.warning(
+            f"Demo limit reached ({_DEMO_MESSAGE_LIMIT} questions per session). "
+            "Run the project locally from GitHub for unlimited use."
+        )
+        user_input = None
 
 if user_input:
     st.session_state["message_history"].append({"role": "user", "content": user_input})
