@@ -411,6 +411,8 @@ uploaded_pdfs = st.sidebar.file_uploader(
     type=["pdf"],
     accept_multiple_files=True,
 )
+if uploaded_pdfs:
+    st.sidebar.caption("Next step: click **Index PDF(s)** below to make the files searchable.")
 if uploaded_pdfs and st.sidebar.button("Index PDF(s)", use_container_width=True):
     failures = 0
     with st.sidebar.status("Indexing PDFs…", expanded=True) as status_box:
